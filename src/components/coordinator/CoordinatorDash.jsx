@@ -6,8 +6,10 @@ import Overview from './Overview';
 import InternMonitor from './InternMonitor';
 import Company from './Company';
 import ListStudents from './ListStudents';
+import AddSupervisor from './AddSupervisor';
 import Approvals from './Approvals';
 import InternJournals from './InternJournals'; 
+import PerformanceFeedbackView from '../shared/PerformanceFeedbackView';
 import AnnouncementsManager from '../shared/AnnouncementsManager';
 import Settings from './Settings'; 
 
@@ -17,8 +19,10 @@ const PAGE_TITLES = {
   Companies: 'Partner Companies',
   Approvals: 'Placement Approvals',
   'List of Interns': 'Students',
+  'Add Supervisor': 'Company Supervisors',
   Journals: 'Progress Reports',
   'Student Report': 'Progress Reports',
+  'Performance Feedback': 'Supervisor Feedback & Ratings',
   Announcements: 'Announcements',
   Settings: 'Settings',
 };
@@ -35,16 +39,18 @@ function CoordinatorDash() {
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [monitorFilter, setMonitorFilter] = useState('all');
   const [reportSearch, setReportSearch] = useState('');
+  const [preselectedCompanyId, setPreselectedCompanyId] = useState('');
 
-  // onNavigate(tab) or onNavigate(tab, { filter, search })
+  // onNavigate(tab) or onNavigate(tab, { filter, search, companyId })
   const handleNavigate = (tab, opts = {}) => {
     if (tab === 'Intern Monitor') setMonitorFilter(opts.filter || 'all');
     if (tab === 'Journals' || tab === 'Student Report') setReportSearch(opts.search || '');
+    if (tab === 'Add Supervisor') setPreselectedCompanyId(opts.companyId || '');
     setActiveTab(tab === 'Student Report' ? 'Journals' : tab);
   };
 
   const [authLoading, setAuthLoading] = useState(true);
-  const [profile, setProfile] = useState({ first_name: '', last_name: '', department: '', avatar_url: '' });
+  const [profile, setProfile] = useState({ first_name: '', last_name: '', department: '', role: '', company_id: null, avatar_url: '' });
 
   useEffect(() => {
     document.documentElement.classList.remove('dark');
@@ -71,7 +77,7 @@ function CoordinatorDash() {
       if (session) {
         const { data } = await supabase
           .from('profiles')
-          .select('first_name, last_name, department, role, avatar_url')
+          .select('first_name, last_name, department, role, company_id, avatar_url')
           .eq('id', session.user.id)
           .single();
         
@@ -79,6 +85,11 @@ function CoordinatorDash() {
         const role = (data?.role || '').trim().toLowerCase();
         if (data && !['supervisor', 'coordinator', 'admin'].includes(role)) {
           navigate('/login');
+          return;
+        }
+
+        if (role === 'supervisor' && data?.company_id) {
+          navigate('/supervisor-dashboard', { replace: true });
           return;
         }
         
@@ -91,6 +102,9 @@ function CoordinatorDash() {
     checkAuthAndFetchProfile();
   }, [navigate]);
 
+  const normalizedRole = (profile?.role || '').trim().toLowerCase();
+  const isCompanySupervisor = normalizedRole === 'supervisor' && Boolean(profile?.company_id);
+
   const today = new Date().toLocaleDateString(undefined, { 
     weekday: 'long', 
     month: 'long', 
@@ -99,7 +113,7 @@ function CoordinatorDash() {
   });
 
   return (
-    <div className="w-screen h-screen overflow-hidden flex font-sans bg-slate-50 text-slate-900">
+    <div className="w-full md:w-screen h-dvh md:h-screen overflow-hidden flex font-sans bg-slate-50 text-slate-900">
       
       {/* Sidebar matching Admin aesthetic */}
       <Sidebar 
@@ -111,10 +125,11 @@ function CoordinatorDash() {
         isOpen={isMobileOpen} 
         onClose={() => setIsMobileOpen(false)} 
         profile={profile}
+        isCompanySupervisor={isCompanySupervisor}
       />
 
       {/* Main Area */}
-      <div className="flex-1 h-screen flex flex-col overflow-hidden relative min-w-0">
+      <div className="flex-1 h-dvh md:h-screen flex flex-col overflow-hidden relative min-w-0">
         
         {/* Top Header matching Admin */}
         <header className="h-14 px-4 md:px-8 border-b border-slate-200 bg-white shrink-0 flex items-center justify-between z-30">
@@ -147,7 +162,11 @@ function CoordinatorDash() {
                 </div>
               )}
               <span className="hidden sm:inline text-[13px] font-medium text-slate-700">
-                {profile.first_name ? `${profile.first_name} ${profile.last_name || ''}` : 'OJT Coordinator'}
+                {profile.first_name
+                  ? `${profile.first_name} ${profile.last_name || ''}`
+                  : isCompanySupervisor
+                    ? 'Company Supervisor'
+                    : 'OJT Coordinator'}
               </span>
             </button>
           </div>
@@ -164,11 +183,17 @@ function CoordinatorDash() {
           <div className="h-full w-full">
             {activeTab === 'Dashboard' && <Overview onNavigate={handleNavigate} />}
             {activeTab === 'Intern Monitor' && <InternMonitor onNavigate={handleNavigate} initialFilter={monitorFilter} />}
-            {activeTab === 'Companies' && <Company onNavigate={handleNavigate} />}
+            {activeTab === 'Companies' && !isCompanySupervisor && <Company onNavigate={handleNavigate} />}
             {activeTab === 'Approvals' && <Approvals onNavigate={handleNavigate} />}
             {activeTab === 'List of Interns' && <ListStudents onNavigate={handleNavigate} />}
+            {activeTab === 'Add Supervisor' && !isCompanySupervisor && (
+              <AddSupervisor onNavigate={handleNavigate} initialCompanyId={preselectedCompanyId} />
+            )}
             {(activeTab === 'Journals' || activeTab === 'Student Report') && (
               <InternJournals onNavigate={handleNavigate} initialSearch={reportSearch} />
+            )}
+            {activeTab === 'Performance Feedback' && (
+              <PerformanceFeedbackView onNavigate={handleNavigate} mode="coordinator" />
             )}
             {activeTab === 'Announcements' && (
               <AnnouncementsManager onNavigate={handleNavigate} mode="supervisor" />

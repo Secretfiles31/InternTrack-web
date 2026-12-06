@@ -1,5 +1,10 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '../../api/supabaseClient';
+import {
+  normalizeAccountEmail,
+  signUpAccount,
+  syncEditedUserCredentials,
+} from '../../utils/authHelpers';
 import { DEPARTMENT_OPTIONS, getDepartmentBadge } from '../../constants/departments';
 import { validateImageFile } from '../../utils/fileValidation';
 
@@ -172,57 +177,60 @@ function AddStudent({ onNavigate }) {
 
     setIsSubmitting(true);
     try {
-      const { data: { session: adminSession } } = await supabase.auth.getSession();
       const safeCompanyId = formData.company_id && formData.company_id.trim() !== '' ? formData.company_id : null;
-      
-      const payload = { 
-        first_name: formData.first_name, 
-        last_name: formData.last_name, 
-        username: formData.username, 
+      const authEmail = normalizeAccountEmail(formData.username, 'student.com');
+      if (!authEmail) throw new Error("Username or email is required.");
+
+      const payload = {
+        first_name: formData.first_name.trim(),
+        last_name: formData.last_name.trim(),
+        username: authEmail,
         company_id: safeCompanyId,
         company_status: safeCompanyId ? 'active' : 'unassigned',
-        department: formData.department || 'BSIT', 
+        department: formData.department || 'BSIT',
         role: 'student',
         avatar_url: formData.avatar_url
       };
-      
+
       if (modalMode === 'add') {
         if (!formData.password) throw new Error("Password is required for new students.");
-        const authEmail = formData.username.includes('@') ? formData.username : `${formData.username}@student.com`;
-        
-        const { data: authData, error: authError } = await supabase.auth.signUp({ email: authEmail, password: formData.password });
-        if (authError) throw authError;
-        if (!authData?.user?.id) throw new Error("Failed to create student auth account.");
 
-        if (adminSession) {
-          const { error: restoreError } = await supabase.auth.setSession({
-            access_token: adminSession.access_token,
-            refresh_token: adminSession.refresh_token
-          });
-          if (restoreError) throw restoreError;
-        }
+        const { user: authUser, needsConfirmation } = await signUpAccount({
+          email: authEmail,
+          password: formData.password,
+          metadata: {
+            first_name: payload.first_name,
+            last_name: payload.last_name,
+            username: authEmail,
+            department: payload.department,
+            role: 'student',
+          },
+        });
 
-        const { error: profileError } = await supabase.from('profiles').upsert([{ id: authData.user.id, ...payload }]);
-        if (profileError) throw profileError; 
+        const { error: profileError } = await supabase.from('profiles').upsert([{ id: authUser.id, ...payload }]);
+        if (profileError) throw profileError;
 
         setFeedback({
           show: true,
           type: 'success',
-          message: 'Student successfully registered! Save or copy their login credentials now.',
+          message: needsConfirmation
+            ? 'Student created, but email confirmation is required on your server. Run supabase_setup.sql in Supabase SQL Editor before they log in.'
+            : 'Student successfully registered! Save or copy their login credentials now.',
           credentials: { username: authEmail, password: formData.password }
         });
 
       } else {
-        if (formData.password) {
-          const { error: rpcError } = await supabase.rpc('admin_update_user_password', {
-            target_user_id: activeStudentId,
-            new_password: formData.password
-          });
-          if (rpcError) throw rpcError; 
-        }
-        
+        await syncEditedUserCredentials({
+          targetUserId: activeStudentId,
+          defaultDomain: 'student.com',
+          nextUsername: authEmail,
+          newPassword: formData.password,
+          credentialsRpc: 'admin_update_user_credentials',
+          passwordRpc: 'admin_update_user_password',
+        });
+
         const { error: updateError } = await supabase.from('profiles').update(payload).eq('id', activeStudentId);
-        if (updateError) throw updateError; 
+        if (updateError) throw updateError;
 
         setFeedback({
           show: true,
@@ -231,7 +239,7 @@ function AddStudent({ onNavigate }) {
             ? 'Student updated and password reset! Save or copy the new password below.'
             : 'Student updated successfully!',
           credentials: formData.password
-            ? { username: formData.username, password: formData.password }
+            ? { username: authEmail, password: formData.password }
             : null
         });
       }

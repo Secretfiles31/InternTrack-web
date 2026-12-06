@@ -32,6 +32,11 @@ const NAV = [
         d: 'M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z' 
       },
       { 
+        name: 'Performance Feedback', 
+        label: 'Supervisor Feedback', 
+        d: 'M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z' 
+      },
+      { 
         name: 'Announcements', 
         label: 'Announcements', 
         d: 'M11 5.882V19.24a1.76 1.76 0 01-3.417.592l-2.147-6.15M18 13a3 3 0 100-6M5.436 13.683A4.001 4.001 0 017 6h1.832c4.1 0 7.625-1.234 9.168-3v14c-1.543-1.766-5.067-3-9.168-3H7a3.988 3.988 0 01-1.564-.317z' 
@@ -56,6 +61,11 @@ const NAV = [
         label: 'Assigned Interns', 
         d: 'M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z' 
       },
+      { 
+        name: 'Add Supervisor', 
+        label: 'Add Supervisor', 
+        d: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z' 
+      },
     ],
   },
   {
@@ -70,7 +80,7 @@ const NAV = [
   },
 ];
 
-function Sidebar({ onSelectTab, activeTab, isOpen, onClose, profile = {} }) {
+function Sidebar({ onSelectTab, activeTab, isOpen, onClose, profile = {}, isCompanySupervisor = false }) {
   const navigate = useNavigate();
 
   const handleLogout = async () => {
@@ -79,8 +89,15 @@ function Sidebar({ onSelectTab, activeTab, isOpen, onClose, profile = {} }) {
     navigate('/login');
   };
 
-  const fullName = profile.first_name ? `${profile.first_name} ${profile.last_name || ''}`.trim() : 'OJT Coordinator';
-  const initial = (profile.first_name || 'C').charAt(0).toUpperCase();
+  const roleLabel = isCompanySupervisor ? 'Company Supervisor' : 'OJT Coordinator';
+  const fullName = profile.first_name ? `${profile.first_name} ${profile.last_name || ''}`.trim() : roleLabel;
+  const initial = (profile.first_name || (isCompanySupervisor ? 'S' : 'C')).charAt(0).toUpperCase();
+  const visibleSections = NAV.map((section) => ({
+    ...section,
+    items: isCompanySupervisor
+      ? section.items.filter((item) => !['Add Supervisor', 'Companies'].includes(item.name))
+      : section.items,
+  })).filter((section) => section.items.length > 0);
 
   return (
     <>
@@ -89,7 +106,7 @@ function Sidebar({ onSelectTab, activeTab, isOpen, onClose, profile = {} }) {
       )}
 
       <aside
-        className={`fixed md:static inset-y-0 left-0 w-60 h-screen z-50 flex flex-col bg-[#14532d] text-green-100 select-none transition-transform duration-200 ${
+        className={`fixed md:static inset-y-0 left-0 w-60 md:h-screen z-50 flex flex-col bg-[#14532d] text-green-100 select-none transition-transform duration-200 ${
           isOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
@@ -108,10 +125,10 @@ function Sidebar({ onSelectTab, activeTab, isOpen, onClose, profile = {} }) {
         </div>
 
         {/* Navigation */}
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5 sidebar-scroll">
-          {NAV.map((section) => (
+        <nav className="flex-1 min-h-0 overflow-y-auto px-3 py-2 md:py-4 space-y-2.5 md:space-y-5 sidebar-scroll">
+          {visibleSections.map((section) => (
             <div key={section.heading}>
-              <p className="px-3 mb-1.5 text-[11px] font-medium uppercase tracking-wider text-green-300/70">
+              <p className="px-3 mb-1 md:mb-1.5 text-[11px] font-medium uppercase tracking-wider text-green-300/70">
                 {section.heading}
               </p>
               <div className="space-y-0.5">
@@ -124,7 +141,7 @@ function Sidebar({ onSelectTab, activeTab, isOpen, onClose, profile = {} }) {
                         onSelectTab && onSelectTab(item.name);
                         onClose && onClose();
                       }}
-                      className={`relative w-full flex items-center gap-3 px-3 py-2 rounded-md text-[13px] text-left transition-colors cursor-pointer ${
+                      className={`relative w-full flex items-center gap-3 px-3 py-1.5 md:py-2 rounded-md text-[13px] text-left transition-colors cursor-pointer ${
                         active
                           ? 'bg-white/[0.14] text-white font-medium'
                           : 'text-green-100/80 hover:bg-white/[0.07] hover:text-white'
@@ -144,8 +161,8 @@ function Sidebar({ onSelectTab, activeTab, isOpen, onClose, profile = {} }) {
         </nav>
 
         {/* User profile / Logout */}
-        <div className="p-3 border-t border-white/10 shrink-0">
-          <div className="flex items-center gap-2.5 px-2 py-2">
+        <div className="px-3 pt-2.5 pb-20 md:p-3 border-t border-white/10 shrink-0 bg-[#14532d]">
+          <div className="flex items-center gap-2.5 px-2 py-1.5 md:py-2">
             {profile.avatar_url ? (
               <img src={profile.avatar_url} alt="" className="w-8 h-8 rounded-full object-cover" />
             ) : (
@@ -155,18 +172,27 @@ function Sidebar({ onSelectTab, activeTab, isOpen, onClose, profile = {} }) {
             )}
             <div className="min-w-0 flex-1">
               <p className="text-[13px] font-medium text-slate-100 truncate">{fullName}</p>
-              <p className="text-[11px] text-green-300/70">OJT Coordinator</p>
+              <p className="text-[11px] text-green-300/70">{roleLabel}</p>
             </div>
             <button
               onClick={handleLogout}
               title="Log out"
-              className="p-1.5 rounded-md text-green-300/70 hover:text-white hover:bg-white/[0.12] transition-colors cursor-pointer"
+              className="hidden md:inline-flex p-1.5 rounded-md text-green-300/70 hover:text-white hover:bg-white/[0.12] transition-colors cursor-pointer"
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.7" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
               </svg>
             </button>
           </div>
+          <button
+            onClick={handleLogout}
+            className="md:hidden mt-2 w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-green-100 bg-white/[0.08] border border-white/10 hover:bg-white/[0.15] hover:text-white transition-colors cursor-pointer"
+          >
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.7" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+            </svg>
+            Log out
+          </button>
         </div>
       </aside>
 

@@ -3,7 +3,7 @@ import { supabase } from '../../api/supabaseClient';
 import { DEPARTMENT_OPTIONS } from '../../constants/departments';
 import { validateImageFile } from '../../utils/fileValidation';
 
-function StaffSettings({ onNavigate, storageKey = 'adminTextSize', avatarPrefix = 'admin' }) {
+function StaffSettings({ onNavigate, storageKey = 'adminTextSize', avatarPrefix = 'admin', lockDepartment = false }) {
   const [activeTab, setActiveTab] = useState('Profile');
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -102,11 +102,14 @@ function StaffSettings({ onNavigate, storageKey = 'adminTextSize', avatarPrefix 
     e.preventDefault();
     setIsSaving(true);
     try {
-      const { error } = await supabase.from('profiles').update({
+      const updates = {
         first_name: profileData.first_name,
         last_name: profileData.last_name,
-        department: profileData.department
-      }).eq('id', userId);
+      };
+      if (!lockDepartment) {
+        updates.department = profileData.department;
+      }
+      const { error } = await supabase.from('profiles').update(updates).eq('id', userId);
       if (error) throw error;
       showFeedback('success', 'Profile updated successfully!');
     } catch { 
@@ -127,8 +130,8 @@ function StaffSettings({ onNavigate, storageKey = 'adminTextSize', avatarPrefix 
 
       setPasswordData({ newPassword: '', confirmPassword: '' });
       showFeedback('success', 'Password updated successfully!');
-    } catch { 
-      showFeedback('error', 'Failed to update password.'); 
+    } catch (error) {
+      showFeedback('error', error?.message || 'Failed to update password.');
     } finally { 
       setIsSaving(false); 
     }
@@ -228,13 +231,25 @@ function StaffSettings({ onNavigate, storageKey = 'adminTextSize', avatarPrefix 
 
               <div>
                 <label className={`block text-xs font-semibold mb-1 ${textMuted}`}>Department</label>
-                <select name="department" value={profileData.department || ''} onChange={handleProfileChange} className={`w-full px-3 py-2 rounded-xl text-xs font-medium outline-none border bg-slate-50 border-slate-200 text-slate-800`}>
-                  {DEPARTMENT_OPTIONS.map((dept) => (
-                    <option key={dept.value} value={dept.value}>
-                      {dept.value} - {dept.label}
-                    </option>
-                  ))}
-                </select>
+                {lockDepartment ? (
+                  <>
+                    <div className="w-full px-3 py-2 rounded-xl text-xs font-medium border bg-slate-100 border-slate-200 text-slate-600 cursor-not-allowed">
+                      {(() => {
+                        const matched = DEPARTMENT_OPTIONS.find((dept) => dept.value === profileData.department);
+                        return matched ? `${matched.value} - ${matched.label}` : (profileData.department || 'Assigned Program');
+                      })()}
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-1">Assigned by your OJT Coordinator.</p>
+                  </>
+                ) : (
+                  <select name="department" value={profileData.department || ''} onChange={handleProfileChange} className={`w-full px-3 py-2 rounded-xl text-xs font-medium outline-none border bg-slate-50 border-slate-200 text-slate-800`}>
+                    {DEPARTMENT_OPTIONS.map((dept) => (
+                      <option key={dept.value} value={dept.value}>
+                        {dept.value} - {dept.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               <div className="pt-2">

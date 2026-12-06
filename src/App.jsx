@@ -7,6 +7,7 @@ const Login = lazy(() => import('./Pages/Login'));
 const Dashboard = lazy(() => import('./Pages/Dashboard'));
 const DashAdmin = lazy(() => import('./components/admin/DashAdmin'));
 const CoordinatorDash = lazy(() => import('./components/coordinator/CoordinatorDash'));
+const SupervisorDash = lazy(() => import('./components/supervisor/SupervisorDash'));
 
 function RouteFallback() {
   return (
@@ -27,7 +28,7 @@ function App() {
             <Route path="/login" element={<Login />} />
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/admin-dashboard" element={<DashAdmin />} />
-            <Route path="/supervisor-dashboard" element={<CoordinatorDash />} />
+            <Route path="/supervisor-dashboard" element={<SupervisorDash />} />
             <Route path="/coordinator-dashboard" element={<CoordinatorDash />} />
           </Routes>
         </Suspense>

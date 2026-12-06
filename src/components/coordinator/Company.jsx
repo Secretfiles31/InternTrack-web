@@ -1,11 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../../api/supabaseClient';
-import { getDepartmentBadge as getDeptBadge } from '../../constants/departments';
+import { DEPARTMENT_OPTIONS, getDepartmentBadge as getDeptBadge, getNormalizedDeptCode } from '../../constants/departments';
 
-function Company() {
+function Company({ onNavigate }) {
   const [department, setDepartment] = useState('');
   const [companies, setCompanies] = useState([]);
   const [students, setStudents] = useState([]);
+  const [supervisors, setSupervisors] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [viewMode, setViewMode] = useState('grid'); // 'grid' | 'table'
@@ -51,20 +52,25 @@ function Company() {
         .eq('id', user.id)
         .single();
 
-      const coordDept = coordProfile?.department || 'BSIT';
+      const coordDept = getNormalizedDeptCode(coordProfile?.department) || 'BSIT';
       setDepartment(coordDept);
 
-      // Fetch companies, students
-      const [compRes, stuRes] = await Promise.all([
+      // Fetch companies, students, and company supervisors
+      const [compRes, stuRes, supRes] = await Promise.all([
         supabase.from('companies').select('*').order('created_at', { ascending: false }),
         supabase
           .from('profiles')
           .select('id, first_name, last_name, company_id, avatar_url, company_status, department')
           .eq('role', 'student'),
+        supabase
+          .from('profiles')
+          .select('id, first_name, last_name, company_id, avatar_url, department')
+          .eq('role', 'supervisor'),
       ]);
 
       setCompanies(compRes.data || []);
       setStudents(stuRes.data || []);
+      setSupervisors(supRes.data || []);
     } catch (err) {
       console.error('Error fetching companies:', err);
     } finally {
@@ -238,6 +244,9 @@ function Company() {
     return matchesSearch;
   });
 
+  const getCompanySupervisors = (companyId) =>
+    supervisors.filter((s) => String(s.company_id) === String(companyId));
+
   const unassignedStudents = students.filter(
     (s) => !s.company_id || s.company_status === 'unassigned' || s.company_status === 'pending'
   );
@@ -372,6 +381,7 @@ function Company() {
             const cap = comp.capacity || 10;
             const isFull = assignedCount >= cap;
             const pct = Math.min(100, Math.round((assignedCount / cap) * 100));
+            const compSupervisors = getCompanySupervisors(comp.id);
 
             return (
               <div
@@ -412,6 +422,27 @@ function Company() {
                         {comp.address || 'No address set'}
                       </p>
                     </div>
+                  </div>
+
+                  {/* Company Supervisor */}
+                  <div className="flex items-center justify-between py-2 px-3 bg-slate-50 rounded-lg border border-slate-100 mb-2.5 text-xs">
+                    <span className="text-slate-500 font-medium">Supervisor:</span>
+                    {compSupervisors.length > 0 ? (
+                      <span
+                        className="font-semibold text-slate-800 truncate max-w-[165px]"
+                        title={compSupervisors.map((s) => `${s.first_name} ${s.last_name}`.trim()).join(', ')}
+                      >
+                        {compSupervisors.map((s) => `${s.first_name} ${s.last_name}`.trim()).join(', ')}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onNavigate && onNavigate('Add Supervisor', { companyId: comp.id })}
+                        className="text-xs font-semibold text-emerald-700 hover:underline cursor-pointer"
+                      >
+                        + Add Supervisor
+                      </button>
+                    )}
                   </div>
 
                   {/* Slot progress bar */}
@@ -469,6 +500,7 @@ function Company() {
               <thead>
                 <tr className="bg-slate-50/80 border-b border-slate-200/80">
                   <th className="py-3 px-4 text-[11px] font-semibold text-slate-600 uppercase tracking-wider">Company</th>
+                  <th className="py-3 px-4 text-[11px] font-semibold text-slate-600 uppercase tracking-wider">Supervisor</th>
                   <th className="py-3 px-4 text-[11px] font-semibold text-slate-600 uppercase tracking-wider">Address</th>
                   <th className="py-3 px-4 text-[11px] font-semibold text-slate-600 uppercase tracking-wider">Capacity Slots</th>
                   <th className="py-3 px-4 text-[11px] font-semibold text-slate-600 uppercase tracking-wider">Required Hours</th>
@@ -480,6 +512,7 @@ function Company() {
                   const assignedCount = students.filter((s) => String(s.company_id) === String(comp.id)).length;
                   const cap = comp.capacity || 10;
                   const isFull = assignedCount >= cap;
+                  const compSupervisors = getCompanySupervisors(comp.id);
 
                   return (
                     <tr key={comp.id} className="hover:bg-slate-50/60 transition-colors">
@@ -499,6 +532,22 @@ function Company() {
                             </span>
                           </div>
                         </div>
+                      </td>
+
+                      <td className="py-3 px-4 text-xs">
+                        {compSupervisors.length > 0 ? (
+                          <span className="font-medium text-slate-800">
+                            {compSupervisors.map((s) => `${s.first_name} ${s.last_name}`.trim()).join(', ')}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onNavigate && onNavigate('Add Supervisor', { companyId: comp.id })}
+                            className="text-xs font-semibold text-emerald-700 hover:underline cursor-pointer"
+                          >
+                            + Add Supervisor
+                          </button>
+                        )}
                       </td>
 
                       <td className="py-3 px-4 text-xs text-slate-600 max-w-xs truncate">
@@ -638,10 +687,11 @@ function Company() {
                   onChange={(e) => setFormData({ ...formData, department: e.target.value })}
                   className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                 >
-                  <option value="BSIT">BSIT - Information Technology</option>
-                  <option value="BSHM">BSHM - Hospitality Management</option>
-                  <option value="BSCRIM">BSCRIM - Criminology</option>
-                  <option value="BSAB">BSAB - Agribusiness</option>
+                  {DEPARTMENT_OPTIONS.map((d) => (
+                    <option key={d.value} value={d.value}>
+                      {d.value} - {d.label}
+                    </option>
+                  ))}
                 </select>
               </div>
 

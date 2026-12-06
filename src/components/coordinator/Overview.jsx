@@ -12,6 +12,7 @@ function Overview({ onNavigate }) {
   const [isLoading, setIsLoading] = useState(true);
   const [coordinatorName, setCoordinatorName] = useState('');
   const [department, setDepartment] = useState('');
+  const [isCompanySupervisor, setIsCompanySupervisor] = useState(false);
   const [hasDepartment, setHasDepartment] = useState(true);
   const [processingId, setProcessingId] = useState(null);
 
@@ -36,10 +37,10 @@ function Overview({ onNavigate }) {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
 
-      // 1. Get Coordinator Profile
+      // 1. Get Coordinator / Supervisor Profile
       const { data: coordProfile } = await supabase
         .from('profiles')
-        .select('first_name, last_name, department')
+        .select('first_name, last_name, department, role, company_id')
         .eq('id', user.id)
         .single();
 
@@ -49,9 +50,12 @@ function Overview({ onNavigate }) {
         }
 
         const coordDept = getNormalizedDeptCode(coordProfile.department);
+        const role = (coordProfile.role || '').trim().toLowerCase();
+        const supCompanyId = role === 'supervisor' && coordProfile.company_id ? String(coordProfile.company_id) : null;
+        setIsCompanySupervisor(Boolean(supCompanyId));
         setDepartment(coordDept);
 
-        if (!coordDept) {
+        if (!coordDept && !supCompanyId) {
           setHasDepartment(false);
           setIsLoading(false);
           return;
@@ -59,7 +63,7 @@ function Overview({ onNavigate }) {
 
         setHasDepartment(true);
 
-        // 2. Fetch Data relevant to this coordinator's department
+        // 2. Fetch Data relevant to this coordinator's department (or supervisor's company)
         const [studentsRes, companiesRes, reportsRes] = await Promise.all([
           supabase
             .from('profiles')
@@ -68,21 +72,29 @@ function Overview({ onNavigate }) {
           supabase.from('companies').select('*'),
           supabase
             .from('saved_journals')
-            .select('id, user_id, week_number, file_name, created_at')
+            .select('*')
             .order('created_at', { ascending: false }),
         ]);
 
         const allCompanies = companiesRes.data || [];
         const companyById = Object.fromEntries(allCompanies.map((c) => [String(c.id), c]));
-        const deptCompanies = allCompanies.filter((c) => matchesDepartment(c.department, coordDept));
+        const deptCompanies = supCompanyId
+          ? allCompanies.filter((c) => String(c.id) === supCompanyId)
+          : allCompanies.filter((c) => matchesDepartment(c.department, coordDept));
         const totalCapacity = deptCompanies.reduce((sum, c) => sum + (Number(c.capacity) || 0), 0);
 
-        const students = (studentsRes.data || []).filter((s) => matchesDepartment(s.department, coordDept));
-        const allReports = reportsRes.data || [];
+        const students = supCompanyId
+          ? (studentsRes.data || []).filter((s) => String(s.company_id) === supCompanyId)
+          : (studentsRes.data || []).filter((s) => matchesDepartment(s.department, coordDept));
+        const rawReports = reportsRes.data || [];
+        // OJT Coordinators (and Admin) only see journals approved by Company Supervisors
+        const visibleReports = supCompanyId
+          ? rawReports
+          : rawReports.filter((r) => r.approval_status === 'approved');
 
         // Filter reports to only include this department's students
         const studentIds = new Set(students.map((s) => s.id));
-        const deptReports = allReports.filter((r) => studentIds.has(r.user_id));
+        const deptReports = visibleReports.filter((r) => studentIds.has(r.user_id));
 
         // 3. Compute Metrics
         const pendingCount = students.filter((s) => s.company_status === 'pending').length;
@@ -278,10 +290,10 @@ function Overview({ onNavigate }) {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <h2 className="text-xl font-semibold text-slate-900 tracking-tight">
-            {coordinatorName ? `Welcome back, ${coordinatorName}` : 'Coordinator Overview'}
+            {coordinatorName ? `Welcome back, ${coordinatorName}` : isCompanySupervisor ? 'Supervisor Overview' : 'Coordinator Overview'}
           </h2>
           <p className="text-sm text-slate-500 mt-0.5">
-            Monitoring <span className="font-medium text-slate-800">{department}</span> interns, partner placements, and weekly progress.
+            Monitoring <span className="font-medium text-slate-800">{department || 'assigned'}</span> interns, partner placements, and weekly progress.
           </p>
         </div>
 
@@ -292,12 +304,14 @@ function Overview({ onNavigate }) {
           >
             Intern Monitor
           </button>
-          <button
-            onClick={() => onNavigate && onNavigate('Companies')}
-            className="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 shadow-xs transition-colors cursor-pointer"
-          >
-            Partner Companies
-          </button>
+          {!isCompanySupervisor && (
+            <button
+              onClick={() => onNavigate && onNavigate('Companies')}
+              className="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 shadow-xs transition-colors cursor-pointer"
+            >
+              Partner Companies
+            </button>
+          )}
           <button
             onClick={() => onNavigate && onNavigate('Journals')}
             className="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 shadow-xs transition-colors cursor-pointer"

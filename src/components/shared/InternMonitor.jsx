@@ -126,17 +126,28 @@ function InternMonitor({ onNavigate, initialFilter = 'all', reportsTab = 'Studen
   const fetchData = useCallback(async () => {
     setIsLoading(true);
     try {
+      const { data: { user } } = await supabase.auth.getUser();
+      let staffCompanyId = null;
+      if (user) {
+        const { data: me } = await supabase.from('profiles').select('role, company_id').eq('id', user.id).single();
+        if ((me?.role || '').trim().toLowerCase() === 'supervisor' && me?.company_id) {
+          staffCompanyId = String(me.company_id);
+        }
+      }
+
       const [stuRes, compRes, supRes, repRes, logRes] = await Promise.all([
         supabase.from('profiles').select('id, first_name, last_name, username, department, company_id, avatar_url, company_status, created_at').eq('role', 'student'),
         supabase.from('companies').select('*'),
         supabase.from('profiles').select('id, first_name, last_name, company_id').eq('role', 'supervisor'),
-        supabase.from('saved_journals').select('id, user_id, week_number, created_at').order('created_at', { ascending: false }),
+        supabase.from('saved_journals').select('*').order('created_at', { ascending: false }),
         supabase.from('daily_logs').select('user_id, date, hours, created_at'),
       ]);
-      setStudents(stuRes.data || []);
+      const allStus = stuRes.data || [];
+      setStudents(staffCompanyId ? allStus.filter((s) => String(s.company_id) === staffCompanyId) : allStus);
       setCompanies(compRes.data || []);
       setSupervisors(supRes.data || []);
-      setReports(repRes.data || []);
+      const rawReports = repRes.data || [];
+      setReports(staffCompanyId ? rawReports : rawReports.filter((r) => r.approval_status === 'approved'));
       setLogs(logRes.data || []);
     } catch (error) {
       console.error('Intern monitor fetch error:', error);
@@ -296,7 +307,7 @@ function InternMonitor({ onNavigate, initialFilter = 'all', reportsTab = 'Studen
             <input
               value={search}
               onChange={(e) => { setSearch(e.target.value); setVisibleCount(PAGE_SIZE); }}
-              placeholder="Search by intern name, username, company or coordinator"
+              placeholder="Search by intern name, username, company or supervisor"
               autoFocus
               className="w-full pl-9 pr-9 py-2 text-sm border border-slate-200 rounded-md outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600"
             />
@@ -350,13 +361,13 @@ function InternMonitor({ onNavigate, initialFilter = 'all', reportsTab = 'Studen
           ))}
         </div>
 
-        {/* Table */}
-        <div className="overflow-x-auto">
+        {/* Table (Desktop) */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-sm min-w-[900px]">
             <thead>
               <tr className="text-left text-xs text-slate-500 border-b border-slate-100">
                 <th className="font-medium px-5 py-2.5">Intern</th>
-                <th className="font-medium px-3 py-2.5">Company / coordinator</th>
+                <th className="font-medium px-3 py-2.5">Company / supervisor</th>
                 <th className="font-medium px-3 py-2.5 w-52">Hours rendered</th>
                 <th className="font-medium px-3 py-2.5">Last log</th>
                 <th className="font-medium px-3 py-2.5">Weekly reports</th>
@@ -398,7 +409,7 @@ function InternMonitor({ onNavigate, initialFilter = 'all', reportsTab = 'Studen
                       <td className="px-3 py-3">
                         <p className="text-slate-800 truncate max-w-[220px]">{r.company?.name || '—'}</p>
                         <p className="text-xs text-slate-500 truncate max-w-[220px]">
-                          {r.coord ? `${r.coord.first_name} ${r.coord.last_name}` : r.company ? 'No coordinator' : ''}
+                          {r.coord ? `${r.coord.first_name} ${r.coord.last_name}` : r.company ? 'No supervisor' : ''}
                         </p>
                       </td>
                       <td className="px-3 py-3">
@@ -459,6 +470,86 @@ function InternMonitor({ onNavigate, initialFilter = 'all', reportsTab = 'Studen
               )}
             </tbody>
           </table>
+        </div>
+
+        {/* Mobile Cards */}
+        <div className="md:hidden divide-y divide-slate-100">
+          {isLoading ? (
+            <div className="px-5 py-14 text-center">
+              <div className="w-6 h-6 mx-auto border-2 border-slate-200 border-t-emerald-600 rounded-full animate-spin" />
+            </div>
+          ) : shown.length === 0 ? (
+            <div className="px-5 py-12 text-center">
+              <p className="text-sm text-slate-500">
+                {search ? <>No interns match “{search}”.</> : 'No interns match this view.'}
+              </p>
+              {hasActiveFilters && (
+                <button onClick={clearAll} className="mt-2 text-xs font-medium text-emerald-700 hover:underline">Clear search and filters</button>
+              )}
+            </div>
+          ) : (
+            shown.map((r) => {
+              const st = STATUS[r.statusKey];
+              const label = r.statusKey === 'inactive' ? `Inactive ${r.idle}d` : st.label;
+              return (
+                <div key={r.id} className="p-4 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Avatar person={r} />
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-slate-900 truncate">{r.first_name} {r.last_name}</p>
+                        <span className={`inline-block mt-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded border uppercase tracking-wider ${getDeptBadge(r.deptCode)}`}>
+                          {r.deptCode}
+                        </span>
+                      </div>
+                    </div>
+                    <Chip tone={st.tone}>{label}</Chip>
+                  </div>
+
+                  <div className="text-xs text-slate-600 flex items-center justify-between gap-2">
+                    <span className="truncate">{r.company?.name || 'No company'}</span>
+                    <span className="text-slate-400 shrink-0 tabular-nums">Last log: {fmtShort(r.lastLog)}</span>
+                  </div>
+
+                  {r.isDeployed && (
+                    <div className="flex items-center gap-2">
+                      <div className="flex-1 h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                        <div className="h-full rounded-full" style={{ width: `${r.pct}%`, backgroundColor: deptColor(r.deptCode) }} />
+                      </div>
+                      <span className="text-xs tabular-nums text-slate-600 shrink-0">
+                        {r.hours.toFixed(0)} / {r.required || '—'} h
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    {r.isDeployed ? (
+                      <div className="flex items-center gap-1">
+                        {Array.from({ length: reportWeekCount }, (_, i) => i + 1).map((w) => (
+                          <span
+                            key={w}
+                            className={`w-6 h-5 rounded text-[10px] font-medium flex items-center justify-center border ${
+                              r.reportWeeks.has(w) ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-white text-slate-300 border-slate-200'
+                            }`}
+                          >
+                            W{w}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-xs text-slate-400">Not deployed</span>
+                    )}
+                    <button
+                      onClick={() => viewReports(r)}
+                      className="px-3 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:border-emerald-600 hover:text-emerald-700"
+                    >
+                      View
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
         </div>
 
         {/* Footer: count + pagination */}

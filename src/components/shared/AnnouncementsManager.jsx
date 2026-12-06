@@ -20,6 +20,9 @@ const EMPTY_FORM = {
   expires_at: '',
 };
 
+const isAnnouncementExpired = (item) =>
+  Boolean(item?.expires_at && new Date(item.expires_at) <= new Date());
+
 function AnnouncementsManager({ onNavigate, mode = 'supervisor' }) {
   const toast = useToast();
   const isAdmin = mode === 'admin';
@@ -31,13 +34,18 @@ function AnnouncementsManager({ onNavigate, mode = 'supervisor' }) {
   const [companies, setCompanies] = useState([]);
   const [announcements, setAnnouncements] = useState([]);
   const [schemaMissing, setSchemaMissing] = useState(false);
-  const [filterMode, setFilterMode] = useState('all'); // 'all' | 'pinned' | 'urgent'
+  const [filterMode, setFilterMode] = useState('all'); // 'all' | 'pinned' | 'urgent' | 'expired'
 
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [formData, setFormData] = useState(EMPTY_FORM);
 
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [confirmClearExpired, setConfirmClearExpired] = useState(false);
+  const isCompanySupervisor =
+    !isAdmin &&
+    (staffProfile?.role || '').trim().toLowerCase() === 'supervisor' &&
+    Boolean(staffProfile?.company_id);
 
   const fetchData = useCallback(async () => {
     setIsLoading(true);
@@ -114,7 +122,7 @@ function AnnouncementsManager({ onNavigate, mode = 'supervisor' }) {
       title: item.title || '',
       body: item.body || '',
       priority: item.priority || 'normal',
-      target_scope: item.target_scope || 'company',
+      target_scope: isCompanySupervisor ? 'company' : (item.target_scope || 'company'),
       target_department: item.target_department || staffProfile?.department || '',
       target_company_id: item.target_company_id ? String(item.target_company_id) : '',
       is_pinned: Boolean(item.is_pinned),
@@ -135,17 +143,18 @@ function AnnouncementsManager({ onNavigate, mode = 'supervisor' }) {
       return;
     }
 
+    const effectiveScope = isCompanySupervisor ? 'company' : formData.target_scope;
     let resolvedCompanyId = null;
     let resolvedDept = null;
 
-    if (formData.target_scope === 'company') {
+    if (effectiveScope === 'company') {
       const compId = isAdmin ? formData.target_company_id : staffProfile?.company_id;
       if (!compId) {
         toast.error('Please select a target partner company.');
         return;
       }
       resolvedCompanyId = Number(compId);
-    } else if (formData.target_scope === 'department') {
+    } else if (effectiveScope === 'department') {
       const dept = isAdmin ? formData.target_department : staffProfile?.department;
       if (!dept) {
         toast.error('Please select a target department.');
@@ -158,7 +167,9 @@ function AnnouncementsManager({ onNavigate, mode = 'supervisor' }) {
       ? `${staffProfile.first_name} ${staffProfile.last_name || ''}`.trim()
       : isAdmin
         ? 'OJT Administrator'
-        : 'OJT Coordinator';
+        : isCompanySupervisor
+          ? 'Company Supervisor'
+          : 'OJT Coordinator';
 
     const payload = {
       author_id: currentUser.id,
@@ -166,7 +177,7 @@ function AnnouncementsManager({ onNavigate, mode = 'supervisor' }) {
       title: formData.title.trim(),
       body: formData.body.trim(),
       priority: formData.priority,
-      target_scope: formData.target_scope,
+      target_scope: effectiveScope,
       target_company_id: resolvedCompanyId,
       target_department: resolvedDept,
       is_pinned: formData.is_pinned,
@@ -241,13 +252,40 @@ function AnnouncementsManager({ onNavigate, mode = 'supervisor' }) {
     return companies.find((c) => String(c.id) === String(compId))?.name || `Company #${compId}`;
   };
 
-  const visibleAnnouncements = announcements.filter((item) => {
-    if (filterMode === 'pinned') return item.is_pinned;
-    if (filterMode === 'urgent') return item.priority === 'urgent';
-    return true;
-  });
+  const activeAnnouncements = announcements.filter((item) => !isAnnouncementExpired(item));
+  const expiredAnnouncements = announcements.filter((item) => isAnnouncementExpired(item));
+
+  const visibleAnnouncements =
+    filterMode === 'expired'
+      ? expiredAnnouncements
+      : activeAnnouncements.filter((item) => {
+          if (filterMode === 'pinned') return item.is_pinned;
+          if (filterMode === 'urgent') return item.priority === 'urgent';
+          return true;
+        });
 
   const canModifyItem = (item) => isAdmin || (currentUser && item.author_id === currentUser.id);
+  const removableExpiredIds = expiredAnnouncements.filter(canModifyItem).map((item) => item.id);
+
+  const handleConfirmClearExpired = async () => {
+    if (removableExpiredIds.length === 0) return;
+    setIsSubmitting(true);
+    try {
+      const { error } = await supabase
+        .from('announcements')
+        .delete()
+        .in('id', removableExpiredIds);
+      if (error) throw error;
+      const idSet = new Set(removableExpiredIds.map(String));
+      setAnnouncements((prev) => prev.filter((a) => !idSet.has(String(a.id))));
+      setConfirmClearExpired(false);
+      toast.success('Expired announcements removed.');
+    } catch (error) {
+      toast.error(error?.message || 'Failed to clear expired announcements.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   return (
     <div className="p-5 md:p-6 flex flex-col gap-5 animate-fade-in max-w-7xl mx-auto w-full font-sans">
@@ -279,16 +317,19 @@ function AnnouncementsManager({ onNavigate, mode = 'supervisor' }) {
       <div className="bg-white border border-slate-200/90 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-1.5 flex-wrap">
           {[
-            { id: 'all', label: `All (${announcements.length})` },
-            { id: 'pinned', label: `Pinned (${announcements.filter((a) => a.is_pinned).length})` },
-            { id: 'urgent', label: `Urgent (${announcements.filter((a) => a.priority === 'urgent').length})` },
+            { id: 'all', label: `All (${activeAnnouncements.length})` },
+            { id: 'pinned', label: `Pinned (${activeAnnouncements.filter((a) => a.is_pinned).length})` },
+            { id: 'urgent', label: `Urgent (${activeAnnouncements.filter((a) => a.priority === 'urgent').length})` },
+            { id: 'expired', label: `Expired (${expiredAnnouncements.length})` },
           ].map((tab) => (
             <button
               key={tab.id}
               onClick={() => setFilterMode(tab.id)}
               className={`px-3 py-1.5 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
                 filterMode === tab.id
-                  ? 'bg-emerald-600 text-white border-emerald-600'
+                  ? tab.id === 'expired'
+                    ? 'bg-slate-700 text-white border-slate-700'
+                    : 'bg-emerald-600 text-white border-emerald-600'
                   : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
               }`}
             >
@@ -297,15 +338,25 @@ function AnnouncementsManager({ onNavigate, mode = 'supervisor' }) {
           ))}
         </div>
 
-        <button
-          onClick={openCreateModal}
-          className="px-4 py-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
-        >
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
-          </svg>
-          Post Announcement
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {filterMode === 'expired' && removableExpiredIds.length > 0 && (
+            <button
+              onClick={() => setConfirmClearExpired(true)}
+              className="px-3.5 py-2 rounded-md border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition-colors cursor-pointer"
+            >
+              Clear Expired ({removableExpiredIds.length})
+            </button>
+          )}
+          <button
+            onClick={openCreateModal}
+            className="px-4 py-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
+          >
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+            </svg>
+            Post Announcement
+          </button>
+        </div>
       </div>
 
       {/* List */}
@@ -322,16 +373,32 @@ function AnnouncementsManager({ onNavigate, mode = 'supervisor' }) {
         </div>
       ) : visibleAnnouncements.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-lg p-12 text-center">
-          <p className="text-sm font-semibold text-slate-700">No announcements yet</p>
-          <p className="text-xs text-slate-500 mt-1">
-            Click &ldquo;Post Announcement&rdquo; above to send updates to your interns.
+          <p className="text-sm font-semibold text-slate-700">
+            {filterMode === 'expired'
+              ? 'No expired announcements'
+              : filterMode === 'all'
+                ? 'No active announcements'
+                : `No ${filterMode} announcements`}
           </p>
+          <p className="text-xs text-slate-500 mt-1">
+            {filterMode === 'expired'
+              ? 'Announcements past their expiration date are automatically moved here and hidden from students.'
+              : 'Click “Post Announcement” above to send updates to your interns.'}
+          </p>
+          {filterMode !== 'expired' && expiredAnnouncements.length > 0 && (
+            <button
+              onClick={() => setFilterMode('expired')}
+              className="mt-3 text-xs font-semibold text-slate-600 hover:text-slate-900 underline cursor-pointer"
+            >
+              View {expiredAnnouncements.length} expired announcement{expiredAnnouncements.length === 1 ? '' : 's'}
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3.5">
           {visibleAnnouncements.map((item) => {
             const pStyle = PRIORITY_STYLES[item.priority] || PRIORITY_STYLES.normal;
-            const isExpired = item.expires_at && new Date(item.expires_at) < new Date();
+            const isExpired = isAnnouncementExpired(item);
             const audienceLabel =
               item.target_scope === 'all'
                 ? 'All Programs'
@@ -343,7 +410,11 @@ function AnnouncementsManager({ onNavigate, mode = 'supervisor' }) {
               <div
                 key={item.id}
                 className={`bg-white border rounded-lg p-4 md:p-5 transition-colors ${
-                  item.is_pinned ? 'border-emerald-300 ring-1 ring-emerald-500/15' : 'border-slate-200'
+                  isExpired
+                    ? 'border-slate-200 opacity-85'
+                    : item.is_pinned
+                      ? 'border-emerald-300 ring-1 ring-emerald-500/15'
+                      : 'border-slate-200'
                 }`}
               >
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
@@ -474,19 +545,21 @@ function AnnouncementsManager({ onNavigate, mode = 'supervisor' }) {
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Audience</label>
                   <select
-                    value={formData.target_scope}
+                    value={isCompanySupervisor ? 'company' : formData.target_scope}
                     onChange={(e) => setFormData({ ...formData, target_scope: e.target.value })}
                     className="w-full px-3 py-2 text-sm rounded-md border border-slate-300 bg-white focus:outline-none focus:border-emerald-600"
                   >
-                    <option value="all">All Students</option>
+                    {!isCompanySupervisor && <option value="all">All Students</option>}
                     {(isAdmin || staffProfile?.company_id) && (
                       <option value="company">
                         {isAdmin ? 'Specific Company' : `My Assigned Interns (${getCompanyName(staffProfile?.company_id)})`}
                       </option>
                     )}
-                    <option value="department">
-                      {isAdmin ? 'Specific Department' : `My Department (${staffProfile?.department || 'Program'})`}
-                    </option>
+                    {!isCompanySupervisor && (
+                      <option value="department">
+                        {isAdmin ? 'Specific Department' : `My Department (${staffProfile?.department || 'Program'})`}
+                      </option>
+                    )}
                   </select>
                 </div>
               </div>
@@ -586,6 +659,32 @@ function AnnouncementsManager({ onNavigate, mode = 'supervisor' }) {
                 className="px-3.5 py-1.5 rounded-md bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
               >
                 {isSubmitting ? 'Deleting...' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Clear All Expired Confirmation Modal */}
+      {confirmClearExpired && (
+        <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-2xl w-full max-w-sm p-5">
+            <h3 className="text-base font-bold text-slate-900">Clear Expired Announcements</h3>
+            <p className="text-xs text-slate-600 mt-2">
+              Permanently remove {removableExpiredIds.length} expired announcement{removableExpiredIds.length === 1 ? '' : 's'}? This cannot be undone.
+            </p>
+            <div className="flex justify-end gap-2 mt-5">
+              <button
+                onClick={() => setConfirmClearExpired(false)}
+                className="px-3.5 py-1.5 rounded-md border border-slate-200 bg-slate-100 text-xs font-semibold text-slate-700 hover:bg-slate-200 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleConfirmClearExpired}
+                disabled={isSubmitting}
+                className="px-3.5 py-1.5 rounded-md bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+              >
+                {isSubmitting ? 'Clearing...' : 'Clear Expired'}
               </button>
             </div>
           </div>

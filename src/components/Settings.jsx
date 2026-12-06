@@ -124,8 +124,8 @@ function Settings() {
       if (error) throw error;
       setPasswordData({ newPassword: '', confirmPassword: '' });
       showFeedback('success', 'Password updated successfully!');
-    } catch { 
-      showFeedback('error', 'Failed to update password.'); 
+    } catch (error) {
+      showFeedback('error', error?.message || 'Failed to update password.');
     } finally { 
       setIsSaving(false); 
     }

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { supabase } from '../api/supabaseClient';
 import { DEPARTMENT_OPTIONS } from '../constants/departments';
+import { normalizeAccountEmail } from '../utils/authHelpers';
 
 function Sign() {
   const navigate = useNavigate();
@@ -19,6 +20,7 @@ function Sign() {
   const [loadingDots, setLoadingDots] = useState('.');
   const [errorMessage, setErrorMessage] = useState('');
   const [showSuccessModal, setShowSuccessModal] = useState(false);
+  const [signupNotice, setSignupNotice] = useState('');
 
   // NEW: State for hiding/showing passwords
   const [showPassword, setShowPassword] = useState(false);
@@ -101,25 +103,36 @@ function Sign() {
     setLoading(true);
 
     try {
-      const cleanUsername = formData.username.trim();
-      const formattedUsername = cleanUsername.endsWith('@student.com')
-        ? cleanUsername
-        : `${cleanUsername}@student.com`;
+      const formattedUsername = normalizeAccountEmail(formData.username, 'student.com');
+      if (!formattedUsername) {
+        throw new Error('Please enter a valid username or email.');
+      }
 
-      const { error: authError } = await supabase.auth.signUp({
+      const { data: authData, error: authError } = await supabase.auth.signUp({
         email: formattedUsername,
         password: formData.password,
         options: {
           data: {
-            first_name: formData.firstName,
-            last_name: formData.lastName,
+            first_name: formData.firstName.trim(),
+            last_name: formData.lastName.trim(),
             username: formattedUsername,
             department: formData.department,
+            role: 'student',
           }
         }
       });
 
       if (authError) throw authError;
+
+      if (!authData?.session && !authData?.user?.email_confirmed_at) {
+        setSignupNotice(
+          formattedUsername.endsWith('@student.com')
+            ? 'Note: Your server currently requires email confirmation. Ask your coordinator/admin to run supabase_setup.sql (or disable Confirm Email in Supabase Auth settings) before signing in.'
+            : 'Please check your email inbox and confirm your account before logging in.'
+        );
+      } else {
+        setSignupNotice('');
+      }
 
       setShowSuccessModal(true);
 
@@ -404,7 +417,7 @@ function Sign() {
 
             <h3 className="text-xl font-bold text-gray-900 mb-2">Account Created!</h3>
             <p className="text-sm text-gray-500 mb-6 leading-relaxed">
-              Your account has been successfully registered. You can now log in to access your account.
+              {signupNotice || 'Your account has been successfully registered. You can now log in to access your account.'}
             </p>
             
             <button

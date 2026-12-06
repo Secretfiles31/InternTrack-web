@@ -54,8 +54,12 @@ function Dashboard() {
             navigate('/admin-dashboard', { replace: true });
             return;
           }
-          if (role === 'supervisor' || role === 'coordinator') {
+          if (role === 'coordinator') {
             navigate('/coordinator-dashboard', { replace: true });
+            return;
+          }
+          if (role === 'supervisor') {
+            navigate('/supervisor-dashboard', { replace: true });
             return;
           }
           setProfile(data);
@@ -76,7 +80,7 @@ function Dashboard() {
   const showTutorial = !authLoading && isAuthenticated && profile && profile.company_id === null && profile.company_status !== 'pending' && activeTab !== 'Company';
 
   return (
-    <div className={`w-screen h-screen ${getGradientByDepartment(profile?.department)} overflow-hidden font-sans relative transition-colors duration-500`}>
+    <div className={`w-full md:w-screen h-dvh md:h-screen ${getGradientByDepartment(profile?.department)} overflow-hidden font-sans relative transition-colors duration-500`}>
       
       {/* ONBOARDING BACKDROP OVERLAY (z-45) */}
       {showTutorial && (

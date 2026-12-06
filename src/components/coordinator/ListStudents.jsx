@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '../../api/supabaseClient';
-import { DEPARTMENT_OPTIONS, getDepartmentBadge } from '../../constants/departments';
+import { normalizeAccountEmail, signUpAccount } from '../../utils/authHelpers';
+import { DEPARTMENT_OPTIONS, getDepartmentBadge, getNormalizedDeptCode, matchesDepartment } from '../../constants/departments';
 import { validateImageFile } from '../../utils/fileValidation';
 
 function ListStudents() {
@@ -8,6 +9,7 @@ function ListStudents() {
   const [coordCompanyId, setCoordCompanyId] = useState(null);
   const [coordDepartment, setCoordDepartment] = useState('');
   const [hasCompany, setHasCompany] = useState(true);
+  const [isCompanySupervisor, setIsCompanySupervisor] = useState(false);
   const [students, setStudents] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -42,29 +44,39 @@ function ListStudents() {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
 
-      // 1. Fetch the logged-in Coordinator's profile
+      // 1. Fetch the logged-in Coordinator or Supervisor profile
       const { data: coordProfile } = await supabase
         .from('profiles')
-        .select('department, company_id')
+        .select('department, company_id, role')
         .eq('id', user.id)
         .single();
 
       if (coordProfile) {
-        const dept = (coordProfile.department || '').trim();
+        const dept = getNormalizedDeptCode(coordProfile.department);
+        const role = (coordProfile.role || '').trim().toLowerCase();
         setCoordDepartment(dept);
         setCoordCompanyId(coordProfile.company_id || null);
+        setIsCompanySupervisor(role === 'supervisor');
 
         if (!coordProfile.company_id) {
           setHasCompany(false);
           if (dept) {
-            const { data: deptInterns } = await supabase
-              .from('profiles')
-              .select('id, first_name, last_name, username, avatar_url, department, company_status, created_at')
-              .eq('role', 'student')
-              .eq('department', dept)
-              .is('company_id', null)
-              .order('first_name', { ascending: true });
-            setStudents(deptInterns || []);
+            const [stuRes, compRes] = await Promise.all([
+              supabase
+                .from('profiles')
+                .select('id, first_name, last_name, username, avatar_url, department, company_id, company_status, created_at')
+                .eq('role', 'student')
+                .order('first_name', { ascending: true }),
+              supabase.from('companies').select('id, name'),
+            ]);
+            const compMap = Object.fromEntries((compRes.data || []).map((c) => [String(c.id), c.name]));
+            const deptInterns = (stuRes.data || [])
+              .filter((s) => matchesDepartment(s.department, dept))
+              .map((s) => ({
+                ...s,
+                companyName: s.company_id ? compMap[String(s.company_id)] || 'Partner Company' : 'Unassigned',
+              }));
+            setStudents(deptInterns);
           } else {
             setStudents([]);
           }
@@ -86,12 +98,17 @@ function ListStudents() {
         // 3. Fetch interns assigned to this company
         const { data: internsData } = await supabase
           .from('profiles')
-          .select('id, first_name, last_name, username, avatar_url, department, company_status, created_at')
+          .select('id, first_name, last_name, username, avatar_url, department, company_id, company_status, created_at')
           .eq('role', 'student')
           .eq('company_id', coordProfile.company_id)
           .order('first_name', { ascending: true });
 
-        setStudents(internsData || []);
+        setStudents(
+          (internsData || []).map((s) => ({
+            ...s,
+            companyName: compData?.name || 'Partner Company',
+          }))
+        );
       }
     } catch (error) {
       console.error('Error fetching interns:', error);
@@ -194,32 +211,20 @@ function ListStudents() {
 
     setIsSubmitting(true);
     try {
-      const { data: { session: staffSession } } = await supabase.auth.getSession();
-      const cleanUsername = formData.username.trim();
-      const authEmail = cleanUsername.includes('@') ? cleanUsername : `${cleanUsername}@student.com`;
+      const authEmail = normalizeAccountEmail(formData.username, 'student.com');
+      if (!authEmail) throw new Error('Username or email is required.');
 
-      const { data: authData, error: authError } = await supabase.auth.signUp({
+      const { user: authUser, needsConfirmation } = await signUpAccount({
         email: authEmail,
         password: formData.password,
-        options: {
-          data: {
-            first_name: formData.first_name.trim(),
-            last_name: formData.last_name.trim(),
-            username: authEmail,
-            department: coordDepartment,
-          },
+        metadata: {
+          first_name: formData.first_name.trim(),
+          last_name: formData.last_name.trim(),
+          username: authEmail,
+          department: coordDepartment,
+          role: 'student',
         },
       });
-      if (authError) throw authError;
-      if (!authData?.user?.id) throw new Error('Failed to create student auth account.');
-
-      if (staffSession) {
-        const { error: restoreError } = await supabase.auth.setSession({
-          access_token: staffSession.access_token,
-          refresh_token: staffSession.refresh_token,
-        });
-        if (restoreError) throw restoreError;
-      }
 
       const linkCompany = Boolean(coordCompanyId && formData.assign_to_company);
       const payload = {
@@ -233,7 +238,7 @@ function ListStudents() {
         avatar_url: formData.avatar_url || '',
       };
 
-      const { error: profileError } = await supabase.from('profiles').upsert([{ id: authData.user.id, ...payload }]);
+      const { error: profileError } = await supabase.from('profiles').upsert([{ id: authUser.id, ...payload }]);
       if (profileError) throw profileError;
 
       await fetchCoordinatorAndInterns();
@@ -241,7 +246,9 @@ function ListStudents() {
       setFeedback({
         show: true,
         type: 'success',
-        message: `Student added to ${coordDepartment}! Save or copy their login credentials now.`,
+        message: needsConfirmation
+          ? `Student added to ${coordDepartment}, but email confirmation is required on your server. Run supabase_setup.sql in Supabase SQL Editor before they log in.`
+          : `Student added to ${coordDepartment}! Save or copy their login credentials now.`,
         credentials: { username: authEmail, password: formData.password },
       });
     } catch (error) {
@@ -255,7 +262,7 @@ function ListStudents() {
 
   return (
     <div className="px-4 md:px-8 py-6 flex flex-col gap-6 animate-fade-in max-w-7xl mx-auto w-full">
-      {!hasCompany && (
+      {!hasCompany && isCompanySupervisor && (
         <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 flex items-start gap-3">
           <svg className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
@@ -263,7 +270,7 @@ function ListStudents() {
           <div className="text-xs text-amber-900">
             <p className="font-semibold">No Host Company Linked</p>
             <p className="text-amber-800 mt-0.5">
-              Showing unassigned students in your department ({coordDepartment || 'Unset'}). Students you register will belong to {coordDepartment || 'your department'} until linked to a partner company.
+              Showing unassigned students in your department ({coordDepartment || 'Unset'}). Contact your OJT Coordinator to link your supervisor account to a partner company.
             </p>
           </div>
         </div>
@@ -392,8 +399,12 @@ function ListStudents() {
                 <div>
                   {/* Top Badges */}
                   <div className="flex items-center justify-between mb-4">
-                    <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">
-                      {hasCompany ? (companyName || 'Assigned') : 'Unassigned'}
+                    <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border truncate max-w-[180px] ${
+                      student.companyName && student.companyName !== 'Unassigned'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-amber-50 text-amber-700 border-amber-200'
+                    }`}>
+                      {student.companyName || (hasCompany ? companyName : 'Unassigned')}
                     </span>
                     <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border ${getDepartmentBadge(student.department)}`}>
                       {student.department || 'BSIT'}
@@ -485,7 +496,7 @@ function ListStudents() {
                             <p className="text-xs font-semibold text-slate-900 leading-tight">
                               {student.first_name} {student.last_name}
                             </p>
-                            <p className="text-[11px] text-slate-400">{hasCompany ? companyName : 'Unassigned'}</p>
+                            <p className="text-[11px] text-slate-400">{student.companyName || (hasCompany ? companyName : 'Unassigned')}</p>
                           </div>
                         </div>
                       </td>
@@ -575,7 +586,7 @@ function ListStudents() {
               <div className="w-full mt-6 flex flex-col divide-y divide-slate-100 border-t border-b border-slate-100 text-xs text-left">
                 <div className="py-2.5 flex justify-between items-center">
                   <span className="text-slate-500">Host Company</span>
-                  <span className="font-semibold text-slate-800">{hasCompany ? companyName : 'Unassigned'}</span>
+                  <span className="font-semibold text-slate-800">{selectedStudent.companyName || (hasCompany ? companyName : 'Unassigned')}</span>
                 </div>
                 <div className="py-2.5 flex justify-between items-center">
                   <span className="text-slate-500">Placement Status</span>

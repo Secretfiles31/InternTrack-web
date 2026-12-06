@@ -25,11 +25,13 @@ function Approvals({ onNavigate }) {
 
       const { data: coordProfile } = await supabase
         .from('profiles')
-        .select('department')
+        .select('department, role, company_id')
         .eq('id', user.id)
         .single();
 
       const dept = getNormalizedDeptCode(coordProfile?.department);
+      const role = (coordProfile?.role || '').trim().toLowerCase();
+      const supCompanyId = role === 'supervisor' && coordProfile?.company_id ? String(coordProfile.company_id) : null;
       setDepartment(dept);
 
       const [stuRes, compRes] = await Promise.all([
@@ -43,7 +45,11 @@ function Approvals({ onNavigate }) {
 
       setCompanies(compRes.data || []);
       setStudents(
-        dept ? (stuRes.data || []).filter((s) => matchesDepartment(s.department, dept)) : []
+        supCompanyId
+          ? (stuRes.data || []).filter((s) => String(s.company_id) === supCompanyId)
+          : dept
+            ? (stuRes.data || []).filter((s) => matchesDepartment(s.department, dept))
+            : []
       );
     } catch (error) {
       console.error('Approvals fetch error:', error);
@@ -168,7 +174,7 @@ function Approvals({ onNavigate }) {
         </div>
       ) : (
         <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs overflow-hidden">
-          <div className="overflow-x-auto">
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse min-w-max">
               <thead>
                 <tr className="bg-slate-50/80 border-b border-slate-200/80">
@@ -239,6 +245,69 @@ function Approvals({ onNavigate }) {
                 })}
               </tbody>
             </table>
+          </div>
+
+          {/* Mobile Cards */}
+          <div className="md:hidden flex flex-col gap-3 p-3">
+            {filtered.map((s) => {
+              const busy = processingId === s.id;
+              return (
+                <div key={s.id} className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs flex flex-col gap-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {s.avatar_url ? (
+                        <img src={s.avatar_url} alt="" className="w-9 h-9 rounded-full object-cover border border-slate-200 shrink-0" />
+                      ) : (
+                        <div className="w-9 h-9 rounded-full bg-slate-200 text-slate-700 text-xs font-bold flex items-center justify-center shrink-0">
+                          {s.first_name?.charAt(0)}{s.last_name?.charAt(0)}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-900 truncate">{s.first_name} {s.last_name}</p>
+                        <p className="text-[11px] text-slate-400 truncate">{s.username ? `@${s.username}` : '—'}</p>
+                      </div>
+                    </div>
+                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded border uppercase tracking-wider shrink-0 ${getDepartmentBadge(s.department)}`}>
+                      {s.department || department}
+                    </span>
+                  </div>
+
+                  <div className="text-xs py-1.5 border-y border-slate-100">
+                    <span className="text-slate-400">Company: </span>
+                    <span className="font-medium text-slate-800">{companyName(s.company_id)}</span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {tab === 'pending' ? (
+                      <>
+                        <button
+                          onClick={() => handleDecline(s)}
+                          disabled={busy}
+                          className="flex-1 py-2 px-3 rounded-lg text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 disabled:opacity-50 cursor-pointer"
+                        >
+                          Decline
+                        </button>
+                        <button
+                          onClick={() => handleApprove(s)}
+                          disabled={busy}
+                          className="flex-1 py-2 px-3 rounded-lg text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 shadow-xs disabled:opacity-50 cursor-pointer"
+                        >
+                          {busy ? '...' : 'Approve'}
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        onClick={() => handleUnapprove(s)}
+                        disabled={busy}
+                        className="w-full py-2 px-3 rounded-lg text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 disabled:opacity-50 cursor-pointer"
+                      >
+                        {busy ? '...' : 'Unapprove'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

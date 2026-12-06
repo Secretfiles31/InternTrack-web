@@ -69,13 +69,16 @@ function StudentOverview() {
       // 4. Fetch targeted announcements (if announcements table is set up)
       const { data: annData, error: annError } = await supabase
         .from('announcements')
-        .select('id, title, body, priority, is_pinned, author_name, created_at')
+        .select('id, title, body, priority, is_pinned, author_name, created_at, expires_at')
         .order('is_pinned', { ascending: false })
         .order('created_at', { ascending: false })
-        .limit(4);
+        .limit(12);
 
       if (!annError && annData) {
-        setAnnouncements(annData);
+        const now = new Date();
+        setAnnouncements(
+          annData.filter((a) => !a.expires_at || new Date(a.expires_at) > now).slice(0, 4)
+        );
       }
 
     } catch (error) {

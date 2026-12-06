@@ -69,9 +69,10 @@ function Company() {
       if (userDept) stuQuery = stuQuery.eq('department', userDept);
       const { data: studentsData } = await stuQuery;
 
-      let supQuery = supabase.from('profiles').select('*').eq('role', 'supervisor');
-      if (userDept) supQuery = supQuery.eq('department', userDept);
-      const { data: supervisorsData } = await supQuery;
+      const { data: supervisorsData } = await supabase
+        .from('profiles')
+        .select('id, first_name, last_name, avatar_url, company_id, department')
+        .eq('role', 'supervisor');
 
       const formattedCompanies = (companiesData || []).map(comp => {
         // Count both active and pending students to prevent over-requesting slots

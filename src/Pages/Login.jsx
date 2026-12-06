@@ -1,8 +1,15 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { supabase } from '../api/supabaseClient';
+import {
+  signInWithIdentifier,
+  formatAuthErrorMessage,
+  normalizeRole,
+  inferRoleFromEmail,
+  getRoleRoute,
+} from '../utils/authHelpers';
 
-const SYNTHETIC_DOMAINS = ['@student.com', '@supervisor.com', '@admin.com'];
+const SYNTHETIC_DOMAINS = ['@student.com', '@coordinator.com', '@supervisor.com', '@admin.com'];
 
 function Login() {
   const navigate = useNavigate();
@@ -22,10 +29,13 @@ function Login() {
   const [forgotInput, setForgotInput] = useState('');
   const [forgotStatus, setForgotStatus] = useState({ type: '', message: '' });
   const [forgotLoading, setForgotLoading] = useState(false);
+  const isSubmittingRef = useRef(false);
 
   useEffect(() => {
+    let cancelled = false;
     const checkExistingSession = async () => {
       const { data: { session } } = await supabase.auth.getSession();
+      if (cancelled || isSubmittingRef.current) return;
       const isRemembered = localStorage.getItem('rememberMe') === 'true';
 
       if (session) {
@@ -34,22 +44,22 @@ function Login() {
             .from('profiles')
             .select('role')
             .eq('id', session.user.id)
-            .single();
+            .maybeSingle();
 
-          const role = (profile?.role || '').trim().toLowerCase();
-          if (role === 'admin') {
-            navigate('/admin-dashboard');
-          } else if (role === 'supervisor' || role === 'coordinator') {
-            navigate('/coordinator-dashboard');
-          } else {
-            navigate('/dashboard');
-          }
-        } else {
+          if (cancelled || isSubmittingRef.current) return;
+          const role = normalizeRole(
+            profile?.role || session.user.user_metadata?.role || inferRoleFromEmail(session.user.email)
+          );
+          navigate(getRoleRoute(role));
+        } else if (!cancelled && !isSubmittingRef.current) {
           await supabase.auth.signOut();
         }
       }
     };
     checkExistingSession();
+    return () => {
+      cancelled = true;
+    };
   }, [navigate]);
 
   useEffect(() => {
@@ -76,54 +86,35 @@ function Login() {
     setErrorMessage('');
     setLoadingDots('.');
     setLoading(true);
+    isSubmittingRef.current = true;
 
     try {
       const cleanUsername = formData.username.trim();
-      let authError = null;
-      let authData = null;
+      const { data: authData, error: authError } = await signInWithIdentifier(
+        cleanUsername,
+        formData.password
+      );
 
-      if (cleanUsername.includes('@')) {
-        const res = await supabase.auth.signInWithPassword({ email: cleanUsername, password: formData.password });
-        authData = res.data;
-        authError = res.error;
-      } else {
-        let res = await supabase.auth.signInWithPassword({ email: `${cleanUsername}@student.com`, password: formData.password });
-
-        if (res.error) {
-          res = await supabase.auth.signInWithPassword({ email: `${cleanUsername}@supervisor.com`, password: formData.password });
-
-          if (res.error) {
-            res = await supabase.auth.signInWithPassword({ email: `${cleanUsername}@admin.com`, password: formData.password });
-          }
-        }
-        authData = res.data;
-        authError = res.error;
+      if (authError || !authData?.user) {
+        throw authError || new Error('Invalid login credentials');
       }
-
-      if (authError) throw authError;
 
       localStorage.setItem('rememberMe', rememberMe ? 'true' : 'false');
 
-      const { data: profile, error: profileError } = await supabase
+      const { data: profile } = await supabase
         .from('profiles')
         .select('role')
         .eq('id', authData.user.id)
-        .single();
+        .maybeSingle();
 
-      if (profileError) throw profileError;
-
-      const role = (profile?.role || '').trim().toLowerCase();
-      if (role === 'admin') {
-        navigate('/admin-dashboard');
-      } else if (role === 'supervisor' || role === 'coordinator') {
-        navigate('/coordinator-dashboard');
-      } else {
-        navigate('/dashboard');
-      }
-
-    } catch {
-      setErrorMessage("Invalid username or password.");
+      const role = normalizeRole(
+        profile?.role || authData.user.user_metadata?.role || inferRoleFromEmail(authData.user.email)
+      );
+      navigate(getRoleRoute(role));
+    } catch (error) {
+      setErrorMessage(formatAuthErrorMessage(error));
     } finally {
+      isSubmittingRef.current = false;
       setLoading(false);
     }
   };

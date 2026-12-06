@@ -1,5 +1,10 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '../../api/supabaseClient';
+import {
+  normalizeAccountEmail,
+  signUpAccount,
+  syncEditedUserCredentials,
+} from '../../utils/authHelpers';
 import { DEPARTMENT_OPTIONS, getDepartmentBadge } from '../../constants/departments';
 import { validateImageFile } from '../../utils/fileValidation';
 
@@ -52,14 +57,19 @@ function AddSupervisor({ onNavigate }) {
       let adminDept = adminProfile ? adminProfile.department : '';
       setDepartment(adminDept);
 
-      // Fetch all OJT coordinators across departments
+      // Fetch all OJT coordinators across departments (including any un-migrated legacy coordinators without a company)
       const { data: supsData } = await supabase
         .from('profiles')
-        .select('id, first_name, last_name, username, department, role, avatar_url, created_at')
-        .eq('role', 'supervisor')
+        .select('id, first_name, last_name, username, department, role, company_id, avatar_url, created_at')
+        .in('role', ['coordinator', 'supervisor'])
         .order('created_at', { ascending: false });
 
-      setSupervisors(supsData || []);
+      const coordinatorsOnly = (supsData || []).filter((item) => {
+        const role = (item.role || '').trim().toLowerCase();
+        return role === 'coordinator' || (role === 'supervisor' && !item.company_id);
+      });
+
+      setSupervisors(coordinatorsOnly);
     } catch (error) {
       console.error("Error:", error);
     } finally {
@@ -148,46 +158,53 @@ function AddSupervisor({ onNavigate }) {
 
     setIsSubmitting(true);
     try {
-      const { data: { session: adminSession } } = await supabase.auth.getSession();
+      const authEmail = normalizeAccountEmail(formData.username, 'coordinator.com');
+      if (!authEmail) throw new Error("Username or email is required.");
 
       const payload = {
-        first_name: formData.first_name,
-        last_name: formData.last_name,
-        username: formData.username,
+        first_name: formData.first_name.trim(),
+        last_name: formData.last_name.trim(),
+        username: authEmail,
         department: formData.department || 'BSIT',
-        role: 'supervisor',
+        role: 'coordinator',
         avatar_url: formData.avatar_url
       };
 
       if (modalMode === 'add') {
-        if (!formData.password) throw new Error("Password is required for new supervisors.");
-        const authEmail = formData.username.includes('@') ? formData.username : `${formData.username}@supervisor.com`;
+        if (!formData.password) throw new Error("Password is required for new coordinators.");
 
-        const { data: authData, error: authError } = await supabase.auth.signUp({ email: authEmail, password: formData.password });
-        if (authError) throw authError;
-        if (!authData?.user?.id) throw new Error("Failed to create OJT Coordinator auth account.");
+        const { user: authUser, needsConfirmation } = await signUpAccount({
+          email: authEmail,
+          password: formData.password,
+          metadata: {
+            first_name: payload.first_name,
+            last_name: payload.last_name,
+            username: authEmail,
+            department: payload.department,
+            role: 'coordinator',
+          },
+        });
 
-        if (adminSession) {
-          const { error: restoreError } = await supabase.auth.setSession({
-            access_token: adminSession.access_token,
-            refresh_token: adminSession.refresh_token
-          });
-          if (restoreError) throw restoreError;
-        }
-
-        const { error: profileError } = await supabase.from('profiles').upsert([{ id: authData.user.id, ...payload }]);
+        const { error: profileError } = await supabase.from('profiles').upsert([{ id: authUser.id, ...payload }]);
         if (profileError) throw profileError;
 
-        setFeedback({ show: true, type: 'success', message: 'OJT Coordinator successfully registered!' });
+        setFeedback({
+          show: true,
+          type: 'success',
+          message: needsConfirmation
+            ? 'OJT Coordinator created, but email confirmation is required on your server. Run supabase_setup.sql in Supabase SQL Editor before they log in.'
+            : 'OJT Coordinator successfully registered!',
+        });
 
       } else {
-        if (formData.password) {
-          const { error: rpcError } = await supabase.rpc('admin_update_user_password', {
-            target_user_id: activeSupervisorId,
-            new_password: formData.password
-          });
-          if (rpcError) throw rpcError;
-        }
+        await syncEditedUserCredentials({
+          targetUserId: activeSupervisorId,
+          defaultDomain: 'coordinator.com',
+          nextUsername: authEmail,
+          newPassword: formData.password,
+          credentialsRpc: 'admin_update_user_credentials',
+          passwordRpc: 'admin_update_user_password',
+        });
 
         const { error: updateError } = await supabase.from('profiles').update(payload).eq('id', activeSupervisorId);
         if (updateError) throw updateError;
@@ -223,7 +240,7 @@ function AddSupervisor({ onNavigate }) {
       setSupervisorToDelete(null);
       setFeedback({ show: true, type: 'success', message: 'OJT Coordinator deleted from directory.' });
     } catch (error) {
-      setFeedback({ show: true, type: 'error', message: 'Failed to delete supervisor: ' + error.message });
+      setFeedback({ show: true, type: 'error', message: 'Failed to delete coordinator: ' + error.message });
       setIsDeleteModalOpen(false);
     } finally {
       setIsSubmitting(false);
@@ -400,7 +417,7 @@ function AddSupervisor({ onNavigate }) {
                         {sup.first_name} {sup.last_name}
                       </h3>
                       <p className={`text-xs mt-0.5 truncate text-slate-400 font-normal`}>
-                        @{sup.username || 'supervisor'}
+                        @{sup.username || 'coordinator'}
                       </p>
                     </div>
                   </div>

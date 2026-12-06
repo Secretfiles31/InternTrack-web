@@ -157,15 +157,15 @@ function Overview({ onNavigate }) {
         supabase.from('profiles').select('id, first_name, last_name, department, company_id, avatar_url, company_status, created_at').eq('role', 'student'),
         supabase.from('profiles').select('id, first_name, last_name, department, avatar_url'),
         supabase.from('companies').select('*'),
-        supabase.from('saved_journals').select('id, user_id, week_number, file_name, created_at').order('created_at', { ascending: false }),
-        supabase.from('profiles').select('id, first_name, last_name, department, company_id, avatar_url').eq('role', 'supervisor'),
+        supabase.from('saved_journals').select('*').order('created_at', { ascending: false }),
+        supabase.from('profiles').select('id, first_name, last_name, department, company_id, avatar_url, role').in('role', ['supervisor', 'coordinator']),
         supabase.from('daily_logs').select('user_id, date, hours, created_at'),
       ]);
 
       setAllStudents(studentsRes.data || []);
       setAllProfiles(profilesRes.data || []);
       setAllCompanies(companiesRes.data || []);
-      setAllReports(reportsRes.data || []);
+      setAllReports((reportsRes.data || []).filter((r) => r.approval_status === 'approved'));
       setSupervisors(supsRes.data || []);
       setAllLogs(logsRes.data || []);
     } catch (error) {
@@ -194,7 +194,12 @@ function Overview({ onNavigate }) {
   const displayedCompanies = selectedDept === 'ALL' ? allCompanies : allCompanies.filter((c) => !c.department || c.department === selectedDept);
   const displayedIds = new Set(displayedStudents.map((s) => s.id));
   const displayedReports = allReports.filter((r) => displayedIds.has(r.user_id));
-  const displayedSupervisors = selectedDept === 'ALL' ? supervisors : supervisors.filter((s) => matchesDept(s.department, selectedDept));
+  const companySupervisors = supervisors.filter((s) => (s.role || '').trim().toLowerCase() === 'supervisor');
+  const ojtCoordinators = supervisors.filter((s) => {
+    const r = (s.role || '').trim().toLowerCase();
+    return r === 'coordinator' || (r === 'supervisor' && !s.company_id);
+  });
+  const displayedCoordinators = selectedDept === 'ALL' ? ojtCoordinators : ojtCoordinators.filter((s) => matchesDept(s.department, selectedDept));
 
   const totalInterns = displayedStudents.length;
   const activeCount = displayedStudents.filter((s) => s.company_status === 'active').length;
@@ -238,8 +243,8 @@ function Overview({ onNavigate }) {
   const noReportStudents = displayedStudents
     .filter((s) => s.company_status === 'active' && !reportedIds.has(s.id))
     .map((s) => ({ ...s, companyName: allCompanies.find((c) => String(c.id) === String(s.company_id))?.name || 'Partner company' }));
-  const companiesNoCoord = displayedCompanies.filter(
-    (c) => !supervisors.some((s) => String(s.company_id) === String(c.id))
+  const companiesNoSup = displayedCompanies.filter(
+    (c) => !companySupervisors.some((s) => String(s.company_id) === String(c.id))
   );
 
   const compliance = DEPARTMENTS.map((d) => {
@@ -271,7 +276,7 @@ function Overview({ onNavigate }) {
 
   const internRows = displayedStudents.map((s) => {
     const company = allCompanies.find((c) => String(c.id) === String(s.company_id));
-    const coord = supervisors.find((p) => s.company_id && String(p.company_id) === String(s.company_id));
+    const coord = companySupervisors.find((p) => s.company_id && String(p.company_id) === String(s.company_id));
     const lg = logsByUser[s.id] || { hours: 0, count: 0, lastDate: null };
     const required = company?.required_hours || 0;
     const pct = required ? Math.min(Math.round((lg.hours / required) * 100), 100) : 0;
@@ -300,25 +305,33 @@ function Overview({ onNavigate }) {
   });
   internCounts.noreport = internRows.filter((r) => r.company_status === 'active' && !r.reportCount).length;
   // ---- Coordinator monitor ----
-  const coordRows = displayedSupervisors.map((c) => {
-    const company = allCompanies.find((x) => String(x.id) === String(c.company_id));
-    const interns = c.company_id ? allStudents.filter((s) => String(s.company_id) === String(c.company_id)) : [];
+  const coordRows = displayedCoordinators.map((c) => {
+    const deptCode = getDeptCode(c.department);
+    const company = c.company_id ? allCompanies.find((x) => String(x.id) === String(c.company_id)) : null;
+    const interns = c.company_id
+      ? allStudents.filter((s) => String(s.company_id) === String(c.company_id))
+      : allStudents.filter((s) => matchesDept(s.department, deptCode));
     const internIds = new Set(interns.map((i) => i.id));
     const active = interns.filter((i) => i.company_status === 'active');
     const pending = interns.filter((i) => i.company_status === 'pending').length;
     const reports = allReports.filter((r) => internIds.has(r.user_id)).length;
     const noReport = active.filter((i) => !reportedIds.has(i.id)).length;
-    const inactive = internRows.filter((r) => r.statusKey === 'inactive' && String(r.company_id) === String(c.company_id)).length;
+    const inactive = internRows.filter((r) =>
+      r.statusKey === 'inactive' &&
+      (c.company_id ? String(r.company_id) === String(c.company_id) : matchesDept(r.department, deptCode))
+    ).length;
 
     let label = 'All clear', tone = 'emerald', rank = 4;
-    if (!c.company_id) { label = 'No company'; tone = 'amber'; rank = 1; }
-    else if (pending > 0) { label = `${pending} pending`; tone = 'amber'; rank = 2; }
-    if (c.company_id && (inactive > 0 || noReport > 0)) { label = inactive > 0 ? `${inactive} inactive` : `${noReport} no report`; tone = 'rose'; rank = 0; }
-    else if (c.company_id && !pending && !active.length) { label = 'No interns yet'; tone = 'slate'; rank = 3; }
+    if (pending > 0) { label = `${pending} pending`; tone = 'amber'; rank = 2; }
+    if (inactive > 0 || noReport > 0) { label = inactive > 0 ? `${inactive} inactive` : `${noReport} no report`; tone = 'rose'; rank = 0; }
+    else if (!pending && !active.length) { label = 'No interns yet'; tone = 'slate'; rank = 3; }
 
-    return { ...c, company, active: active.length, pending, reports, noReport, inactive, label, tone, rank };
+    const deptCapacity = company?.capacity
+      || allCompanies.filter((x) => matchesDept(x.department, deptCode)).reduce((sum, x) => sum + (Number(x.capacity) || 0), 0);
+
+    return { ...c, deptCode, company, deptCapacity, active: active.length, pending, reports, noReport, inactive, label, tone, rank };
   })
-    .filter((c) => `${c.first_name} ${c.last_name} ${c.company?.name || ''}`.toLowerCase().includes(coordSearch.trim().toLowerCase()))
+    .filter((c) => `${c.first_name} ${c.last_name} ${c.company?.name || c.deptCode || ''}`.toLowerCase().includes(coordSearch.trim().toLowerCase()))
     .sort((a, b) => a.rank - b.rank || (a.last_name || '').localeCompare(b.last_name || ''));
 
   const coordsWithPending = coordRows.filter((c) => c.pending > 0).length;
@@ -344,7 +357,7 @@ function Overview({ onNavigate }) {
     { label: 'Inactive interns', value: internCounts.inactive, hint: `No log in ${INACTIVE_DAYS}+ days`, cta: 'See who', onClick: () => goToInterns('inactive') },
     { label: 'No time logs yet', value: internCounts.nologs, hint: 'Deployed, zero hours logged', cta: 'See who', onClick: () => goToInterns('nologs') },
     { label: 'No report yet', value: noReportStudents.length, hint: 'Deployed, nothing submitted', cta: 'See who', onClick: () => goToInterns('noreport') },
-    { label: 'Companies without coordinator', value: companiesNoCoord.length, hint: 'No OJT coordinator linked', cta: 'Open coordinators', tab: 'Add Supervisor' },
+    { label: 'Companies without supervisor', value: companiesNoSup.length, hint: 'No company supervisor linked', cta: 'Open companies', tab: 'Add Company' },
     { label: 'Coordinators with a queue', value: coordsWithPending, hint: 'Have pending approvals', cta: 'See coordinators', onClick: () => document.getElementById('coordinator-monitor')?.scrollIntoView({ behavior: 'smooth' }) },
   ];
 
@@ -475,7 +488,7 @@ function Overview({ onNavigate }) {
             <thead>
               <tr className="text-left text-xs text-slate-500 border-b border-slate-100">
                 <th className="font-medium px-5 py-2.5">Coordinator</th>
-                <th className="font-medium px-3 py-2.5">Company</th>
+                <th className="font-medium px-3 py-2.5">Scope</th>
                 <th className="font-medium px-3 py-2.5 text-right">Active interns</th>
                 <th className="font-medium px-3 py-2.5 text-right">Pending</th>
                 <th className="font-medium px-3 py-2.5 text-right">Reports</th>
@@ -501,10 +514,10 @@ function Overview({ onNavigate }) {
                       </div>
                     </td>
                     <td className="px-3 py-3 text-slate-700">
-                      {c.company ? <span className="truncate block max-w-[220px]">{c.company.name}</span> : <span className="text-amber-600">Unassigned</span>}
+                      <span className="truncate block max-w-[220px]">{c.company ? c.company.name : `${c.deptCode} Program`}</span>
                     </td>
                     <td className="px-3 py-3 text-right tabular-nums text-slate-700">
-                      {c.active}{c.company?.capacity ? <span className="text-slate-400"> / {c.company.capacity}</span> : null}
+                      {c.active}{c.deptCapacity ? <span className="text-slate-400"> / {c.deptCapacity}</span> : null}
                     </td>
                     <td className={`px-3 py-3 text-right tabular-nums ${c.pending > 0 ? 'text-amber-600 font-medium' : 'text-slate-700'}`}>{c.pending}</td>
                     <td className="px-3 py-3 text-right tabular-nums text-slate-700">{c.reports}</td>

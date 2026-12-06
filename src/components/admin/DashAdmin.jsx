@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '../../api/supabaseClient';
+import { normalizeRole, inferRoleFromEmail } from '../../utils/authHelpers';
 import AdminSidebar from './AdminSidebar';
 
 import Overview from './Overview';
@@ -8,6 +9,7 @@ import AddStudent from './AddStudent';
 import AddSupervisor from './AddSupervisor';
 import Company from './Company';
 import StudentReports from './StudentReports';
+import PerformanceFeedbackView from '../shared/PerformanceFeedbackView';
 import InternMonitor from './InternMonitor';
 import AnnouncementsManager from '../shared/AnnouncementsManager';
 import Settings from './Settings';
@@ -19,6 +21,7 @@ const PAGE_TITLES = {
   'Add Company': 'Partner Companies',
   'Intern Monitor': 'Intern Monitor',
   'Student Report': 'Progress Reports',
+  'Performance Feedback': 'Supervisor Feedback & Ratings',
   Announcements: 'Announcements',
   Settings: 'Settings',
 };
@@ -67,11 +70,20 @@ function DashAdmin() {
     const checkAuthAndFetchProfile = async () => {
       const { data: { session } } = await supabase.auth.getSession();
       if (session) {
-        const { data } = await supabase.from('profiles').select('*').eq('id', session.user.id).single();
-        if (data) {
-          if (data.role !== 'admin') { navigate('/dashboard'); return; }
-          setProfile(data);
-        }
+        const { data } = await supabase.from('profiles').select('*').eq('id', session.user.id).maybeSingle();
+        const role = normalizeRole(
+          data?.role || session.user.user_metadata?.role || inferRoleFromEmail(session.user.email)
+        );
+        if (role !== 'admin') { navigate('/dashboard'); return; }
+        setProfile(
+          data || {
+            id: session.user.id,
+            first_name: session.user.user_metadata?.first_name || 'Admin',
+            last_name: session.user.user_metadata?.last_name || '',
+            username: session.user.email || '',
+            role: 'admin',
+          }
+        );
       } else {
         navigate('/login');
       }
@@ -83,7 +95,7 @@ function DashAdmin() {
   const today = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
 
   return (
-    <div className="w-screen h-screen overflow-hidden flex font-sans bg-slate-50 text-slate-900">
+    <div className="w-full md:w-screen h-dvh md:h-screen overflow-hidden flex font-sans bg-slate-50 text-slate-900">
       <AdminSidebar
         activeTab={activeTab}
         onSelectTab={(t) => { setActiveTab(t); setIsMobileOpen(false); }}
@@ -92,7 +104,7 @@ function DashAdmin() {
         profile={profile}
       />
 
-      <div className="flex-1 h-screen flex flex-col overflow-hidden relative min-w-0">
+      <div className="flex-1 h-dvh md:h-screen flex flex-col overflow-hidden relative min-w-0">
         <header className="h-14 px-4 md:px-8 border-b border-slate-200 bg-white shrink-0 flex items-center justify-between z-30">
           <div className="flex items-center gap-3">
             <button
@@ -141,6 +153,9 @@ function DashAdmin() {
             {activeTab === 'Add Company' && <Company onNavigate={setActiveTab} />}
             {activeTab === 'Intern Monitor' && <InternMonitor onNavigate={handleNavigate} initialFilter={monitorFilter} />}
             {activeTab === 'Student Report' && <StudentReports onNavigate={handleNavigate} initialSearch={reportSearch} />}
+            {activeTab === 'Performance Feedback' && (
+              <PerformanceFeedbackView onNavigate={handleNavigate} mode="admin" />
+            )}
             {activeTab === 'Announcements' && <AnnouncementsManager onNavigate={handleNavigate} mode="admin" />}
             {activeTab === 'Settings' && <Settings onNavigate={setActiveTab} />}
           </div>

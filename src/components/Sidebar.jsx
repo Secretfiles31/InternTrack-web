@@ -83,7 +83,7 @@ function Sidebar({ onSelectTab, activeTab, isOpen, onClose, highlightCompany }) 
     <>
       {isOpen && <div onClick={onClose} className="fixed inset-0 bg-black/60 z-40 md:hidden backdrop-blur-sm transition-opacity duration-300" />}
       
-      <aside className={`absolute top-12 bottom-4 left-4 w-[76px] shadow-2xl rounded-[24px] flex flex-col items-center py-5 z-50 select-none transition-all duration-300 ease-in-out ${bgSidebar} ${isOpen ? 'translate-x-0' : '-translate-x-[120px] md:translate-x-0'}`}>
+      <aside className={`fixed md:absolute top-3 md:top-12 bottom-16 md:bottom-4 left-4 w-[76px] shadow-2xl rounded-[24px] flex flex-col items-center py-3 md:py-5 max-md:overflow-y-auto z-50 select-none transition-all duration-300 ease-in-out ${bgSidebar} ${isOpen ? 'translate-x-0' : '-translate-x-[120px] md:translate-x-0'}`}>
         <input type="file" accept="image/*" ref={fileInputRef} onChange={uploadAvatar} className="hidden" />
 
         <div className={`relative group transition-opacity duration-300 ${highlightCompany ? 'opacity-20 pointer-events-none' : ''}`}>
@@ -93,9 +93,9 @@ function Sidebar({ onSelectTab, activeTab, isOpen, onClose, highlightCompany }) 
           </div>
         </div>
 
-        <div className={`w-8 h-px my-4 shrink-0 rounded-full transition-opacity duration-300 ${divider} ${highlightCompany ? 'opacity-20' : ''}`} />
+        <div className={`w-8 h-px my-2.5 md:my-4 shrink-0 rounded-full transition-opacity duration-300 ${divider} ${highlightCompany ? 'opacity-20' : ''}`} />
 
-        <nav className="flex flex-col gap-2 w-full px-2 flex-1 items-center">
+        <nav className="flex flex-col gap-1.5 md:gap-2 w-full px-2 flex-1 items-center">
           {navItems.map((item) => {
             const isHighlighted = highlightCompany && item.name === 'Company';
             const isDimmed = highlightCompany && !isHighlighted;
@@ -136,18 +136,19 @@ function Sidebar({ onSelectTab, activeTab, isOpen, onClose, highlightCompany }) 
           })}
         </nav>
 
-        <div className={`w-8 h-px my-4 shrink-0 rounded-full transition-opacity duration-300 ${divider} ${highlightCompany ? 'opacity-20' : ''}`} />
+        <div className={`w-8 h-px my-2.5 md:my-4 shrink-0 rounded-full transition-opacity duration-300 ${divider} ${highlightCompany ? 'opacity-20' : ''}`} />
 
-        <div className={`relative group mb-2 transition-opacity duration-300 ${highlightCompany ? 'opacity-20 pointer-events-none' : ''}`}>
+        <div className={`relative group mb-1.5 md:mb-2 shrink-0 transition-opacity duration-300 ${highlightCompany ? 'opacity-20 pointer-events-none' : ''}`}>
           <div onClick={() => onSelectTab && onSelectTab('Settings')} className={`w-12 h-12 flex items-center justify-center rounded-2xl cursor-pointer transition-all shrink-0 ${activeTab === 'Settings' ? `${theme.activeTab} shadow-sm border border-white/5` : iconIdle}`}>
             <svg className="w-[22px] h-[22px]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={activeTab === 'Settings' ? "2.5" : "2"} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z M15 12a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
           </div>
           <div className="absolute left-[64px] top-1/2 -translate-y-1/2 px-3 py-2 bg-gray-900 text-white text-xs font-bold rounded-xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 shadow-xl whitespace-nowrap z-50 pointer-events-none">Settings</div>
         </div>
 
-        <div className={`relative group transition-opacity duration-300 ${highlightCompany ? 'opacity-20 pointer-events-none' : ''}`}>
-          <button onClick={handleLogout} className="w-12 h-12 flex items-center justify-center rounded-2xl text-red-400 hover:bg-red-500/20 hover:text-red-400 transition-colors shrink-0">
-            <svg className="w-[22px] h-[22px]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" /></svg>
+        <div className={`relative group shrink-0 transition-opacity duration-300 ${highlightCompany ? 'opacity-20 pointer-events-none' : ''}`}>
+          <button onClick={handleLogout} title="Log out" aria-label="Log out" className="w-12 h-12 flex flex-col items-center justify-center rounded-2xl text-red-400 hover:bg-red-500/20 hover:text-red-400 transition-colors shrink-0">
+            <svg className="w-[20px] h-[20px] md:w-[22px] md:h-[22px]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" /></svg>
+            <span className="md:hidden text-[9px] font-bold leading-none mt-0.5">Log out</span>
           </button>
           <div className="absolute left-[64px] top-1/2 -translate-y-1/2 px-3 py-2 bg-gray-900 text-white text-xs font-bold rounded-xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 shadow-xl whitespace-nowrap z-50 pointer-events-none">Log Out</div>
         </div>

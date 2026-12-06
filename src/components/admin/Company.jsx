@@ -516,11 +516,13 @@ function Company({ onNavigate }) {
                   <div className={`mt-3 p-2.5 rounded-xl border flex flex-col gap-2 text-xs ${
                     isDarkMode ? 'bg-[#0f1914] border-emerald-900/30' : 'bg-slate-50/70 border-slate-100'
                   }`}>
-                    {/* Coordinator line */}
+                    {/* Supervisor line */}
                     <div className="flex items-center justify-between">
-                      <span className={`text-[11px] ${textMuted}`}>Coordinator:</span>
+                      <span className={`text-[11px] ${textMuted}`}>Supervisor:</span>
                       <span className={`font-semibold text-xs truncate max-w-[150px] ${companySups.length > 0 ? textMain : 'text-slate-400 italic'}`}>
-                        {companySups.length > 0 ? `${companySups[0].first_name} ${companySups[0].last_name}` : 'Unassigned'}
+                        {companySups.length > 0
+                          ? companySups.map((s) => `${s.first_name} ${s.last_name}`.trim()).join(', ')
+                          : 'Unassigned'}
                       </span>
                     </div>
 
@@ -599,7 +601,7 @@ function Company({ onNavigate }) {
               <thead className={`border-b ${isDarkMode ? 'bg-[#15231b] border-emerald-900/30' : 'bg-slate-50 border-slate-200/80'}`}>
                 <tr>
                   <th className={`py-3 px-4 font-semibold ${textMuted}`}>Company</th>
-                  <th className={`py-3 px-4 font-semibold ${textMuted}`}>Coordinator</th>
+                  <th className={`py-3 px-4 font-semibold ${textMuted}`}>Supervisor</th>
                   <th className={`py-3 px-4 font-semibold ${textMuted}`}>Assigned Interns</th>
                   <th className={`py-3 px-4 font-semibold text-center ${textMuted}`}>Capacity</th>
                   <th className={`py-3 px-4 font-semibold text-center ${textMuted}`}>Req. Hours</th>
@@ -631,7 +633,9 @@ function Company({ onNavigate }) {
                       </td>
                       <td className="py-3 px-4">
                         <span className={`font-medium ${sups.length > 0 ? textMain : 'text-slate-400 italic'}`}>
-                          {sups.length > 0 ? `${sups[0].first_name} ${sups[0].last_name}` : 'Unassigned'}
+                          {sups.length > 0
+                            ? sups.map((s) => `${s.first_name} ${s.last_name}`.trim()).join(', ')
+                            : 'Unassigned'}
                         </span>
                       </td>
                       <td className="py-3 px-4">

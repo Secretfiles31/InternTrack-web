@@ -78,42 +78,61 @@ Respond strictly with a pure JSON object following this exact schema without any
   "learnings": "A single paragraph summarizing the learnings."
 }`;
 
-    const groqResponse = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${groqApiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: 'openai/gpt-oss-120b',
-        messages: [{ role: 'user', content: prompt }],
-        response_format: { type: 'json_object' },
-        temperature: 0.8,
-        max_completion_tokens: 1024,
-        top_p: 1,
-      }),
-    });
+    const callGroq = async (model: string, maxTokens: number) => {
+      const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${groqApiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: 'user', content: prompt }],
+          response_format: { type: 'json_object' },
+          temperature: 0.8,
+          max_completion_tokens: maxTokens,
+          top_p: 1,
+        }),
+      });
 
-    if (!groqResponse.ok) {
-      const errText = await groqResponse.text();
+      if (!resp.ok) {
+        return { ok: false as const, status: resp.status, errText: await resp.text() };
+      }
+
+      const data = await resp.json();
+      const rawContent = String(data?.choices?.[0]?.message?.content || '')
+        .replace(/```json/g, '')
+        .replace(/```/g, '')
+        .trim();
+
+      if (!rawContent) {
+        return { ok: false as const, status: 502, errText: 'Empty AI response content' };
+      }
+
+      const parsed = JSON.parse(rawContent);
+      if (!parsed || (!parsed.activities && !parsed.learnings)) {
+        return { ok: false as const, status: 502, errText: 'Incomplete AI JSON payload' };
+      }
+
+      return { ok: true as const, parsed };
+    };
+
+    let result = await callGroq('openai/gpt-oss-120b', 2048);
+    if (!result.ok) {
+      result = await callGroq('llama-3.3-70b-versatile', 1024);
+    }
+
+    if (!result.ok) {
       return new Response(
-        JSON.stringify({ error: `Groq API request failed (${groqResponse.status}): ${errText}` }),
+        JSON.stringify({ error: `Groq API request failed (${result.status}): ${result.errText}` }),
         { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    const responseData = await groqResponse.json();
-    const rawContent = String(responseData?.choices?.[0]?.message?.content || '')
-      .replace(/```json/g, '')
-      .replace(/```/g, '')
-      .trim();
-
-    const parsed = JSON.parse(rawContent);
-
     return new Response(
       JSON.stringify({
-        activities: parsed.activities || '',
-        learnings: parsed.learnings || '',
+        activities: result.parsed.activities || '',
+        learnings: result.parsed.learnings || '',
       }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
